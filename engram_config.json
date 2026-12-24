@@ -1,0 +1,7 @@
+{
+  "idle_threshold_minutes": 10,
+  "batch_size": 5,
+  "glimmer_url": "http://127.0.0.1:8086",
+  "max_engram_tokens": 60,
+  "summarise_batch_script": "summarise_batch.py"
+}

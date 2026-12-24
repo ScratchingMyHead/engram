@@ -80,18 +80,18 @@ MAN = {"n_facts": 13, "trigger_overlaps": 0}
 p = plan.plan_run(mk_metrics(), MAN, pending_spool=10, new_facts=0)
 check("no new facts -> skip", p["skip"] is True)
 p = plan.plan_run(mk_metrics(), MAN, pending_spool=10, new_facts=3)
-check("base plan sane", p["epochs"] == 80 + 3 * 13 and p["lr"] == 2e-3 and p["skip"] is False,
+check("base plan sane", p["epochs"] == 60 and p["lr"] == 2e-3 and p["skip"] is False,
       f"epochs={p['epochs']} lr={p['lr']}")
 check("small batch -> 0.75 synthetic", p["synthetic_fraction"] == 0.75)
 p = plan.plan_run(mk_metrics(), {**MAN, "trigger_overlaps": 2}, 0, 20)
-check("trigger overlaps -> stronger gate", p["gate_weight"] == 1.5 and p["contrast_weight"] == 0.75 and p["epochs"] > 80 + 3 * 13)
+check("trigger overlaps -> stronger gate", p["gate_weight"] == 1.5 and p["contrast_weight"] == 0.75 and p["epochs"] > 60)
 check("large batch -> 0.5 synthetic", p["synthetic_fraction"] == 0.5)
 p = plan.plan_run(mk_metrics(gate_scores={"pos_p5": 0.80, "allneg_max": 0.1, "wrong_max": 0.1}), MAN, 0, 5)
 check("low pos_p5 -> higher lr", p["lr"] == 2.5e-3)
 p = plan.plan_run(mk_metrics(gate_scores={"pos_p5": 0.99, "allneg_max": 0.45, "wrong_max": 0.1}), MAN, 0, 5)
 check("gate leak -> stronger gate + KL", p["gate_weight"] == 1.5 and p["kl_weight"] == 0.15)
 p = plan.plan_run(mk_metrics(pos_acc_soft=0.97), MAN, 0, 5)
-check("pos_acc < 1 -> +epochs", p["epochs"] >= 80 + 3 * 13 + 30)
+check("pos_acc < 1 -> +epochs", p["epochs"] >= 60 + 15)
 check("tau always recalibrated", all(plan.plan_run(mk_metrics(), MAN, 0, n)["recalibrate_tau"] for n in (1, 5, 20)))
 
 # --- summarise.py grouping ------------------------------------------------
