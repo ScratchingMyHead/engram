@@ -87,14 +87,41 @@ def call_glimmer(glimmer_url, prompt, n_predict=48, temperature=0.2):
     return strip_junk(data.get("content", "").strip())
 
 
-def draft_engram(glimmer_url, exchange):
-    """Draft a single engram for one exchange via Glimmer."""
-    turns = []
-    for t in exchange["turns"]:
-        turns.append(f"{t['role']} @ {t['timestamp']}: {t['text']}")
-    exchange_text = "\n".join(turns)
+STOP_WORDS = {
+    "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of",
+    "with", "by", "from", "as", "is", "was", "were", "be", "been", "being",
+    "have", "has", "had", "do", "does", "did", "will", "would", "could",
+    "should", "may", "might", "can", "shall", "when", "where", "what", "who",
+    "whom", "whose", "why", "how", "i", "you", "he", "she", "it", "we", "they",
+    "me", "him", "her", "us", "them", "my", "your", "his", "her", "its", "our",
+    "their", "mine", "yours", "hers", "ours", "theirs", "this", "that", "these",
+    "those", "here", "there", "now", "then", "just", "only", "also", "even",
+    "still", "already", "yet", "ever", "never", "always", "often", "sometimes",
+}
 
-    prompt = f"""<|start|>assistant to=user<|message|>Write ONE sentence, under 240 chars, summarising this exchange. No relative-time words (no "yesterday", "recently", "last week" - use dates only). No preamble.
+
+def draft_engram(glimmer_url, exchange):
+    """Draft a single engram for one exchange via Glimmer.
+
+    Encourages date-centric summaries when the exchange is about an event,
+    visit, or meeting — the date becomes the answer text, content words
+    become trigger phrases.
+    """
+    # Timestamps are metadata; keep them out of the prompt so the model
+    # doesn't latch onto "today's" date instead of an event date.
+    lines = []
+    for t in exchange["turns"]:
+        lines.append(f"{t['role']}: {t['text']}")
+    exchange_text = "\n".join(lines)
+
+    prompt = f"""<|start|>assistant to=user<|message|>You are an engram summariser. Read the exchange and output ONLY the engram summary text — no preamble, no labels, no quotes.
+
+Rules:
+- Max 60 tokens (~240 chars).
+- Absolute dates only (e.g. "2026-12-20"). Never relative-time words like "yesterday", "recently", "last week".
+- If the exchange describes an event, visit, or meeting where a specific date is mentioned IN THE CONVERSATION TEXT, output JUST that date in ISO format.
+- Do NOT output today's date just because the conversation happened today.
+- Otherwise, write a one-sentence summary of what was discussed.
 
 Exchange:
 {exchange_text}
@@ -114,16 +141,32 @@ Summary:<|/message|><|start|>assistant to=user<|message|>"""
 
 
 def extract_trigger_phrases(exchange):
-    """Extract simple trigger phrases from the user turn(s) in an exchange."""
+    """Extract content trigger phrases from the user turn(s) in an exchange.
+
+    Filters out stop words and question words so triggers are content
+    (e.g. "gray cat", "cat visit") not function words (e.g. "when", "did").
+    """
     phrases = []
+    seen = set()
     for t in exchange["turns"]:
-        if t["role"] == "user":
-            text = t["text"].strip()
-            first_sentence = text.split(".")[0].strip()
-            if first_sentence and len(first_sentence) >= 3:
-                phrases.append(first_sentence[:80])
-            break  # just the first user turn
-    return phrases
+        if t["role"] != "user":
+            continue
+        text = t["text"].strip()
+        words = [w.strip(".,!?:;\"'()[]{}").lower() for w in text.split()]
+        content = [w for w in words if w and w not in STOP_WORDS and len(w) >= 3]
+        # Bigrams
+        for i in range(len(content) - 1):
+            phrase = f"{content[i]} {content[i+1]}"
+            if phrase not in seen and len(phrase) <= 40:
+                phrases.append(phrase)
+                seen.add(phrase)
+        # Singles
+        for w in content:
+            if w not in seen and len(w) <= 20:
+                phrases.append(w)
+                seen.add(w)
+        break  # just the first user turn
+    return phrases[:6]
 
 
 def main():
