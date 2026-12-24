@@ -45,28 +45,34 @@ Engram text ≤ 60 tokens (chars/4 estimate in `store.py`).
 ## Built since (offline, engine-independent)
 
 - Hot-path spool writer (`spool.py`): append-only, lossless, flocked,
-  global `seq` watermark. No LLM calls in the hot path.
-- Daily batch (`run_batch.sh`): self-contained, detached, fail-closed.
-  Plan → validate → `prep_data` (engine up) → kill → dump → train →
-  sanity-check → atomic swap → restart → watermark only on success.
-  `ENGRAM_BATCH_FORCE=1` retrains the current fact set; otherwise it
-  only acts on new trainable store engrams — which `prep_data.py`
-  cannot ingest yet, so it currently exits 0 (engine untouched).
-  Dry-run verified; full cycle untested (needs engine management).
+  global `seq` watermark, dedupe on `(role, exchange_id)`. No LLM
+  calls in the hot path.
+- Daily batch (`run_batch.sh`): self-contained, detached
+  (`--detach`), fail-closed. Plan → validate → `prep_data` (engine
+  up) → kill → dump → train → sanity-check → atomic swap → restart
+  → watermark only on success. `ENGRAM_BATCH_FORCE=1` retrains the
+  current fact set; otherwise it only acts on new trainable store
+  engrams. Dry-run and detach verified.
 - Metric-driven controller (`batch_plan.py`): overlaps, `pos_p5`,
   `pos_acc`, gate leaks and shuffled-active rate → epochs/LR/KL/gate
   weights + synthetic:real mix; tau always recalibrated.
-- `test_offline.py` (18 checks, stdlib only) and README rewritten.
+- `test_offline.py` (stdlib only) and README rewritten.
+- **Summarisation skill** (`~/.config/opencode/skill/engram-summarise`)
+  + `summarise.py` helper: main-context only, idempotent by
+  `exchange_id`, engine-independent.
+- **`prep_data.py` ingests real `engrams.jsonl` entries** (fact/response
+  with trigger phrases): generated prompts, claimed-token filtering,
+  hard negatives. Verified live: 8 seed engrams → 7 ingested (1
+  skipped, all phrases hit earlier facts' tokens), 20 facts, 16,758
+  examples, 0 trigger overlaps.
 
 ## Not yet built
 
-- `prep_data.py` ingestion of real `engrams.jsonl` entries (today it
-  trains only the built-in 13-fact set) — this is what makes the
-  batch retrain on real memories instead of no-oping.
-- Summarisation wiring: main-context summariser turning spool records
-  into `store.py add` calls (never a sub-agent, never in the hot path).
-- First live `run_batch.sh` cycle (needs a detached run while the
-  engine is managed by the script, not by an agent session).
+- First live `run_batch.sh` cycle on the ingested set (needs a
+  detached run while the engine is managed by the script, not by an
+  agent session).
+- Live verification that long real answers (35–54 tokens) train
+  correctly — the previous set was 4–5 token codewords.
 
 ## Pipeline (rough)
 

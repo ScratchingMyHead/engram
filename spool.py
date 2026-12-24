@@ -47,11 +47,19 @@ def append_turn(role: str, text: str, exchange_id: str | None = None,
     lock_path = (d / ".lock") if spool_dir else LOCK_FILE
     with lock_path.open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        eid = exchange_id or uuid.uuid4().hex[:12]
+        # Dedupe on (role, exchange_id): plugin instances can double-deliver
+        # the same event (e.g. one instance per loaded location). First
+        # write wins; a re-delivery returns the existing record unchanged.
+        existing = _find_existing(d, role, eid)
+        if existing is not None:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return existing
         rec = {
             "seq": _next_seq_for(d),
             "timestamp": ts.astimezone(timezone.utc).isoformat(),
             "session": session or "",
-            "exchange_id": exchange_id or uuid.uuid4().hex[:12],
+            "exchange_id": eid,
             "role": role,
             "text": text,  # verbatim, never summarised or truncated
             "source": source,
@@ -61,6 +69,21 @@ def append_turn(role: str, text: str, exchange_id: str | None = None,
             fh.flush()
         fcntl.flock(lock, fcntl.LOCK_UN)
     return rec
+
+
+def _find_existing(d: Path, role: str, exchange_id: str) -> dict | None:
+    """Existing record with this (role, exchange_id), under the caller lock."""
+    for path in sorted(d.glob("spool-*.jsonl")):
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("role") == role and rec.get("exchange_id") == exchange_id:
+                return rec
+    return None
 
 
 def _next_seq_for(d: Path) -> int:

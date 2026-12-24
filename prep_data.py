@@ -34,6 +34,57 @@ def detokenize(tokens: list[int]) -> str:
 
 
 BOS = 200000
+
+# Prompt templates for real (store) facts. Trigger phrases are content
+# noun phrases ("lab codeword", "Scott"), so these read naturally.
+REAL_PROMPT_TEMPLATES = [
+    "The {p} is",
+    "What is the {p}?",
+    "Tell me the {p}.",
+    "Remind me of the {p}:",
+    "What was the {p}?",
+    "Do you remember the {p}?",
+]
+
+
+def is_trainable(entry: dict) -> bool:
+    """Store entries that become training facts: fact/response engrams
+    with at least one trigger phrase and non-empty text."""
+    return (entry.get("kind") in ("fact", "response")
+            and bool(entry.get("text") and entry["text"].strip())
+            and bool(entry.get("trigger_phrases")))
+
+
+def real_fact(entry: dict) -> dict:
+    """Convert a store entry into a prep_data fact (pure, no tokenize)."""
+    return {
+        "id": entry["id"],
+        "kind": entry.get("kind", "fact"),
+        "place": "",
+        "answer": entry["text"].strip(),
+        "triggers": [p.strip().lower() for p in entry["trigger_phrases"] if p.strip()],
+        "prompts": [t.format(p=p.strip().lower())
+                    for p in entry["trigger_phrases"] if p.strip()
+                    for t in REAL_PROMPT_TEMPLATES],
+    }
+
+
+def distinctive_trigger_tokens(phrases: list[str]) -> set[int]:
+    """Trigger tokens for a phrase set: drop common subword pieces
+    ("word", "code") and fragments shorter than 3 chars."""
+    raw = set()
+    for ph in phrases:
+        raw.update(tokenize(ph))
+        raw.update(tokenize(" " + ph))
+    out = set()
+    for t in raw:
+        s = detokenize([t]).strip().lower()
+        if len(s) < 3 or s in {"word", "code"}:
+            continue
+        out.add(t)
+    return out
+
+
 POST_SUFFIXES = [
     ".", ". The", ". It", ". This", "\n", "\nThe", ":", " The",
     " was", " is", " article", " said",
@@ -90,6 +141,55 @@ def main():
             "prompts": [p.format(w=w) for p in prompts_t],
         })
 
+    # Real engrams from the store (summarised by the main context). Facts
+    # are appended in store order; a fact whose distinctive trigger tokens
+    # are all already claimed by an earlier fact is skipped (the runtime
+    # selects the first trigger token in the prompt, so shared tokens
+    # would hijack the row). Pre-filtered token sets ride along as
+    # fact["trigger_tokens"].
+    real_facts = []
+    claimed = set()
+    for fact in facts:
+        claimed |= distinctive_trigger_tokens(fact["triggers"])
+    seen_ids = {f["id"] for f in facts}
+    for entry in load():
+        if entry["id"] in seen_ids or not is_trainable(entry):
+            continue
+        seen_ids.add(entry["id"])
+        fact = real_fact(entry)
+        trig = distinctive_trigger_tokens(fact["triggers"]) - claimed
+        if not trig:
+            print(f"skip real fact {fact['id']}: no distinctive trigger "
+                  f"token left (phrases: {fact['triggers']})")
+            continue
+        # Keep only phrases that contributed a surviving token; prompts
+        # from dropped phrases would not select this fact's row.
+        kept = [p for p in fact["triggers"]
+                if distinctive_trigger_tokens([p]) & trig]
+        # Also drop prompts whose FIRST trigger token (in prompt order)
+        # belongs to an earlier fact: the runtime selects the first
+        # trigger token in the prompt, so such a prompt would hijack
+        # the row. (e.g. "The engram layout is" hits "engram" first.)
+        prompts = []
+        for p in kept:
+            for t in REAL_PROMPT_TEMPLATES:
+                ptoks = tokenize(t.format(p=p))
+                first = next((t for t in ptoks if t in claimed or t in trig), None)
+                if first in trig:
+                    prompts.append(t.format(p=p))
+        if not prompts:
+            print(f"skip real fact {fact['id']}: no prompt selects its own row")
+            continue
+        fact["triggers"] = kept
+        fact["prompts"] = prompts
+        fact["trigger_tokens"] = sorted(trig)
+        claimed |= trig
+        real_facts.append(fact)
+        facts.append(fact)
+    if real_facts:
+        print(f"ingested {len(real_facts)} real fact(s) from engrams.jsonl: "
+              f"{[f['id'] for f in real_facts]}")
+
     # First pass: tokenize answers/triggers and build the runtime trigger map.
     fact_recs = []
     trigger_map: dict[int, int] = {}
@@ -100,14 +200,9 @@ def main():
         for ph in fact["triggers"]:
             raw_trig.update(tokenize(ph))
             raw_trig.update(tokenize(" " + ph))
-        # Keep distinctive trigger tokens only; drop common subword pieces
-        # like "word"/" code" that appear in unrelated prompts.
-        trig_toks = set()
-        for t in raw_trig:
-            s = detokenize([t]).strip().lower()
-            if len(s) < 3 or s in {"word", "code"}:
-                continue
-            trig_toks.add(t)
+        # Pre-filtered (real facts) or computed here (built-in facts).
+        trig_toks = set(fact["trigger_tokens"]) if "trigger_tokens" in fact \
+            else distinctive_trigger_tokens(fact["triggers"])
         fact_rec = {k: fact[k] for k in ("id", "answer", "triggers")}
         fact_rec["row"] = row
         fact_rec["answer_tokens"] = ans_toks
@@ -209,6 +304,10 @@ def main():
     for w in triggers_words:
         neg_prompts.append(f"The {w} was mentioned in yesterday's newspaper.")
         neg_prompts.append(f"I cannot remember what {w} means.")
+    for fact in real_facts:
+        for p in fact["triggers"]:
+            neg_prompts.append(f"The {p} was mentioned in yesterday's newspaper.")
+            neg_prompts.append(f"I cannot remember what the {p} means.")
 
     neg_start = len(manifest["examples"])
     for idx, prompt in enumerate(neg_prompts):

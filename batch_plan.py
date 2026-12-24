@@ -41,7 +41,7 @@ def plan_run(metrics: dict | None, manifest: dict | None,
     man = manifest or {}
     reasons = []
     plan = {
-        "epochs": 120,
+        "epochs": 60,
         "lr": 2e-3,
         "kl_weight": 0.12,
         "gate_weight": 1.0,
@@ -59,33 +59,33 @@ def plan_run(metrics: dict | None, manifest: dict | None,
         return plan
 
     n_facts = int(man.get("n_facts") or m.get("n_facts") or 0)
-    plan["epochs"] = max(80, min(180, 80 + 3 * n_facts))
-    reasons.append(f"base epochs {plan['epochs']} (80 + 3*{n_facts} facts)")
+    plan["epochs"] = max(40, min(60, 60 + 3 * n_facts))
+    reasons.append(f"base epochs {plan['epochs']} (60 + 3*{n_facts} facts, capped at 60)")
 
     overlaps = int(man.get("trigger_overlaps") or 0)
     if overlaps > 0:
         plan["gate_weight"] = 1.5
         plan["contrast_weight"] = 0.75
-        plan["epochs"] += 20
-        reasons.append(f"{overlaps} trigger-token overlap(s) — stronger gate/contrast, +20 epochs")
+        plan["epochs"] += 10
+        reasons.append(f"{overlaps} trigger-token overlap(s) — stronger gate/contrast, +10 epochs")
 
     gs = m.get("gate_scores", {}) or {}
     pos_p5 = gs.get("pos_p5")
     if pos_p5 is not None and pos_p5 < 0.90:
         plan["lr"] = 2.5e-3
-        plan["epochs"] += 20
-        reasons.append(f"pos_p5={pos_p5:.3f} < 0.90 — higher lr, +20 epochs")
+        plan["epochs"] += 10
+        reasons.append(f"pos_p5={pos_p5:.3f} < 0.90 — higher lr, +10 epochs")
 
     if m.get("pos_acc_soft", 1.0) < 1.0 or m.get("pos_acc_hard_gate", 1.0) < 1.0:
         plan["lr"] = 2.5e-3
-        plan["epochs"] += 30
-        reasons.append("previous pos_acc < 1.0 — +30 epochs, higher lr")
+        plan["epochs"] += 15
+        reasons.append("previous pos_acc < 1.0 — +15 epochs, higher lr")
 
     if gs.get("allneg_max", 0.0) > 0.40 or gs.get("wrong_max", 0.0) > 0.30:
         plan["gate_weight"] = 1.5
         plan["contrast_weight"] = 0.75
         plan["kl_weight"] = 0.15
-        plan["epochs"] += 30
+        plan["epochs"] += 15
         reasons.append(f"gate leak (allneg_max={gs.get('allneg_max')}, "
                        f"wrong_max={gs.get('wrong_max')}) — stronger gate/contrast, higher KL, +30 epochs")
 
@@ -94,7 +94,7 @@ def plan_run(metrics: dict | None, manifest: dict | None,
         plan["contrast_weight"] = 0.75
         reasons.append(f"shuffled_wrong_active_rate={m['shuffled_wrong_active_rate']} > 0.01 — stronger gate/contrast")
 
-    plan["epochs"] = min(240, plan["epochs"])
+    plan["epochs"] = min(120, plan["epochs"])
     if new_facts <= 5:
         plan["synthetic_fraction"] = 0.75
     elif new_facts <= 15:

@@ -19,6 +19,8 @@ def load(name):
 
 spool = load("spool")
 plan = load("batch_plan")
+summarise = load("summarise")
+prep = load("prep_data")
 
 failures = []
 
@@ -51,10 +53,18 @@ with tempfile.TemporaryDirectory() as td:
         check("empty turn rejected", False)
     except ValueError:
         check("empty turn rejected", True)
+    # dedupe: same (role, exchange_id) twice -> one record, same seq
+    dup = spool.append_turn("user", "hello there", exchange_id=r1["exchange_id"],
+                            spool_dir=d)
+    check("duplicate (role, exchange_id) deduped", dup["seq"] == r1["seq"]
+          and len(spool.read_since(0, d)) == 3, f"dup seq={dup['seq']}")
+    other = spool.append_turn("assistant", "hello there",
+                              exchange_id=r1["exchange_id"], spool_dir=d)
+    check("same id, different role is a new record", other["seq"] == 4)
     # watermark roundtrip
     spool.save_watermark(2, 5, state_dir=Path(td) / "state")
     check("watermark roundtrip", spool.load_watermark(Path(td) / "state") == {"spool_seq": 2, "store_offset": 5})
-    check("count_since", spool.count_since(2, d) == 1)
+    check("count_since", spool.count_since(2, d) == 2)
 
 
 def mk_metrics(**over):
@@ -83,6 +93,45 @@ check("gate leak -> stronger gate + KL", p["gate_weight"] == 1.5 and p["kl_weigh
 p = plan.plan_run(mk_metrics(pos_acc_soft=0.97), MAN, 0, 5)
 check("pos_acc < 1 -> +epochs", p["epochs"] >= 80 + 3 * 13 + 30)
 check("tau always recalibrated", all(plan.plan_run(mk_metrics(), MAN, 0, n)["recalibrate_tau"] for n in (1, 5, 20)))
+
+# --- summarise.py grouping ------------------------------------------------
+def rec(seq, role, eid, text="x"):
+    return {"seq": seq, "role": role, "exchange_id": eid,
+            "session": "ses_1", "timestamp": "2026-12-24T00:00:00+00:00", "text": text}
+
+exs = summarise.group_exchanges([
+    rec(1, "user", "ses_1:u1", "q1"), rec(2, "assistant", "ses_1:a1:0", "ans part 1"),
+    rec(3, "assistant", "ses_1:a1:1", "ans part 2"), rec(4, "user", "ses_1:u2", "q2"),
+    rec(5, "assistant", "ses_1:a2:0", "ans"),
+])
+check("grouping splits on user turns", len(exs) == 2 and exs[0]["exchange_id"] == "ses_1:u1"
+      and len(exs[0]["turns"]) == 3 and len(exs[1]["turns"]) == 2)
+exs = summarise.group_exchanges([rec(1, "assistant", "ses_1:a0:0", "orphan")])
+check("leading assistant forms its own exchange", len(exs) == 1 and exs[0]["exchange_id"] == "ses_1:a0:0")
+with tempfile.TemporaryDirectory() as td:
+    sp = Path(td) / "engrams.jsonl"
+    sp.write_text(json.dumps({"exchange_id": "ses_1:u1", "kind": "response"}) + "\n")
+    check("engrammed_ids finds stored exchange", summarise.engrammed_ids(sp) == {"ses_1:u1"})
+    check("engrammed_ids missing file -> empty", summarise.engrammed_ids(Path(td) / "nope.jsonl") == set())
+    out = summarise.render(exs, {"ses_1:a0:0"})
+    check("render marks engrammed exchanges", "[already engrammed]" in out)
+    exs = summarise.group_exchanges([
+        rec(1, "user", "ses_1:u1", "q"), rec(2, "assistant", "ses_1:a1:0", "same"),
+        rec(3, "assistant", "ses_1:a1:0", "same"), rec(4, "assistant", "ses_1:a1:1", "next"),
+    ])
+    check("consecutive duplicate turns deduped", len(exs[0]["turns"]) == 3)
+
+# --- prep_data.py real-fact conversion (pure parts) -----------------------
+entry = {"id": "abc123", "kind": "fact", "text": "The lab codeword is BANANA-47.",
+         "trigger_phrases": ["lab codeword", "secret codeword"]}
+check("trainable: fact with phrases", prep.is_trainable(entry) is True)
+check("not trainable: query kind", prep.is_trainable({**entry, "kind": "query"}) is False)
+check("not trainable: no phrases", prep.is_trainable({**entry, "trigger_phrases": []}) is False)
+check("not trainable: blank text", prep.is_trainable({**entry, "text": "  "}) is False)
+f = prep.real_fact(entry)
+check("real_fact answer/prompts", f["answer"] == entry["text"] and f["id"] == "abc123"
+      and len(f["prompts"]) == 12 and f["prompts"][0] == "The lab codeword is"
+      and f["prompts"][1] == "What is the lab codeword?")
 
 print()
 print("FAILURES:", failures if failures else "none")

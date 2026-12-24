@@ -8,6 +8,9 @@
 # Usage:
 #   ./run_batch.sh              # full cycle if work is pending
 #   ./run_batch.sh --dry-run    # plan + validate only, engine untouched
+#   ./run_batch.sh --detach [--dry-run]   # launch detached (agent-safe):
+#                                         # waits 20s, then runs, restarts
+#                                         # the engine when done
 #   ENGRAM_BATCH_FORCE=1 ./run_batch.sh   # retrain current fact set with
 #                                         # the metric-driven plan anyway
 #
@@ -40,6 +43,20 @@ LD="${ENGRAM_LD_LIBRARY_PATH:-/home/rj/llama/lib:$HOME/venv/comfy-env/lib/python
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 
+# --detach: re-exec self detached (setsid + nohup), wait 20s so the
+# launching session's reply completes, then run for real. Safe to call
+# from an agent session: the engine will be stopped by the detached
+# instance, but the instance survives and restarts the engine when done.
+if [ "${1:-}" = "--detach" ] && [ "${ENGRAM_BATCH_DETACHED:-}" != "1" ]; then
+    shift
+    # stderr only: log() already appends via tee; redirecting stdout too
+    # would duplicate every log line in the file.
+    ENGRAM_BATCH_DETACHED=1 setsid nohup bash -c \
+        'sleep 20; exec "$@"' _ "$0" "$@" 2>> "$LOG" &
+    echo "batch detached (pid $!); it will start in ~20s and restart the engine when done. Watch $LOG"
+    exit 0
+fi
+
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] $*" | tee -a "$LOG"; }
 fail() { log "FAIL: $*"; exit 1; }
@@ -54,8 +71,11 @@ COMPLETED=0
 
 restart_with() { # $1 = table path
     log "restarting engine with table $1 (alpha=$ALPHA stage=$STAGE)"
+    # CRITICAL: close fd 9 (the locked batch.lock) before spawning the
+    # engine, otherwise restart-glimmer.sh -> llama-server inherits the
+    # flock and holds batch.lock forever, blocking every later batch run.
     ENGRAM_TABLE="$1" ENGRAM_ALPHA="$ALPHA" ENGRAM_STAGE="$STAGE" \
-        "$ENG_DIR/restart-glimmer.sh" >/dev/null 2>&1 || true
+        "$ENG_DIR/restart-glimmer.sh" >/dev/null 2>&1 9>&- || true
     # restart-glimmer.sh self-detaches and returns immediately; poll health.
     local waited=0
     while [ $waited -lt 600 ]; do
@@ -80,44 +100,41 @@ trap on_exit EXIT
 
 log "=== batch start (dry_run=$DRY_RUN force=${ENGRAM_BATCH_FORCE:-0}) ==="
 
-# --- Phase 0: plan (pure Python, no engine, no GPU) -------------------------
-PLAN_JSON=$("$PY" "$ENG_DIR/batch_plan.py" --pending 0 --new-facts 0 2>>"$LOG") \
-    || fail "batch_plan.py failed"
-log "plan: $(echo "$PLAN_JSON" | "$PY" -c 'import json,sys; p=json.load(sys.stdin); print({k:p[k] for k in ("epochs","lr","kl_weight","gate_weight","contrast_weight","skip")})')"
-
-# New store entries since watermark? (trainable = kind fact/response with
-# at least one trigger phrase; spool records are raw, not yet engrams.)
-NEW_ENTRIES=$("$PY" - "$ENG_DIR" <<'EOF' 2>>"$LOG" || fail "pending-entry check failed"
+# --- Phase 0: what is pending? (pure Python, no engine, no GPU) ----------
+# New trainable store entries since watermark? (fact/response with trigger
+# phrases; spool records are raw, not yet engrams.)
+NEW_ENTRIES=$("$PY" - "$ENG_DIR" <<'EOF' 2>>"$LOG"
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import spool, store
 wm = spool.load_watermark()
 lines = [l for l in Path(store.STORE).read_text().splitlines() if l.strip()] if store.STORE.exists() else []
-new = lines[wm["store_offset"]:]
 trainable = 0
-for line in new:
+for line in lines[wm["store_offset"]:]:
     try:
         e = json.loads(line)
     except ValueError:
         continue
-    if e.get("kind") in ("fact", "response") and e.get("trigger_phrases"):
+    if e.get("kind") in ("fact", "response") and e.get("trigger_phrases") and e.get("text", "").strip():
         trainable += 1
 print(trainable)
 EOF
 ) || fail "pending-entry check failed"
-log "new trainable store entries since watermark: $NEW_ENTRIES"
+PENDING_SPOOL=$("$PY" -c "import sys; sys.path.insert(0, '$ENG_DIR'); import spool; print(spool.count_since(spool.load_watermark()['spool_seq']))" 2>>"$LOG") \
+    || fail "pending-spool check failed"
+log "new trainable store entries since watermark: $NEW_ENTRIES (spool pending: $PENDING_SPOOL)"
+
+# Metric-driven plan from the previous run's metrics + this manifest.
+PLAN_JSON=$("$PY" "$ENG_DIR/batch_plan.py" --pending "$PENDING_SPOOL" --new-facts "$NEW_ENTRIES" 2>>"$LOG") \
+    || fail "batch_plan.py failed"
+log "plan: $(echo "$PLAN_JSON" | "$PY" -c 'import json,sys; p=json.load(sys.stdin); print({k:p[k] for k in ("epochs","lr","kl_weight","gate_weight","contrast_weight","skip")})')"
 
 if [ "$DRY_RUN" = "1" ]; then
-    log "dry-run: would retrain only if ENGRAM_BATCH_FORCE=1 or prep_data ingests store engrams"
+    log "dry-run: would retrain if new trainable entries exist or ENGRAM_BATCH_FORCE=1"
     exit 0
 fi
 
-if [ "$NEW_ENTRIES" != "0" ] && [ "${ENGRAM_BATCH_FORCE:-0}" != "1" ]; then
-    log "WARNING: $NEW_ENTRIES new trainable engram(s) in engrams.jsonl, but prep_data.py still trains only the built-in fact set."
-    log "Not retraining (watermark unadvanced) until prep_data ingests store entries."
-    exit 0
-fi
 if [ "$NEW_ENTRIES" = "0" ] && [ "${ENGRAM_BATCH_FORCE:-0}" != "1" ]; then
     log "nothing to do — engine untouched"
     exit 0
@@ -131,21 +148,52 @@ log "phase A: prep_data.py (engine up)"
 PREV_TABLE="$TABLE"
 [ -f "$TABLE" ] && cp -f "$TABLE" "$STATE/engram_table_eng4.prev.bin" && log "backed up previous table to $STATE/engram_table_eng4.prev.bin"
 
-log "phase B: killing engine"
-"$ENG_DIR/restart-glimmer.sh" --kill-only >/dev/null 2>&1 || true
+log "phase B: killing engine (pid before: $(pgrep -f "llama/bin/llama-server -m /home/rj/models/Muse-Glimmer" | tr '\n' ','))"
+"$ENG_DIR/restart-glimmer.sh" --kill-only >>"$LOG" 2>&1 || true
 waited=0
 while ss -ltn 2>/dev/null | grep -q ':8086 ' && [ $waited -lt 90 ]; do sleep 1; waited=$((waited+1)); done
+if ss -ltn 2>/dev/null | grep -q ':8086 '; then
+    log "WARNING: port 8086 still listening after kill wait"
+else
+    log "port 8086 free after ~${waited}s"
+fi
 ENGINE_DOWN=1
 log "engine down after ~${waited}s"
 
-log "phase B: dumping hidden states"
-rm -f "$ENG_DIR/data/adapter_data/hidden/h_"*.bin
-LD_LIBRARY_PATH="$LD" "$ENG_DIR/dump_hidden" "$GGUF" "$ENG_DIR/data/adapter_data/hidden" \
-    < "$ENG_DIR/data/adapter_data/dump_input.txt" >>"$LOG" 2>&1 \
-    || fail "dump_hidden failed"
+log "phase B: incremental hidden-state dump (cache by token-prefix hash)"
+CACHE_DIR="$ENG_DIR/data/adapter_data/hidden/cache"
+mkdir -p "$CACHE_DIR" "$ENG_DIR/data/adapter_data/hidden"
+REDUCE="$ENG_DIR/data/adapter_data/dump_input.reduce.txt"
+: > "$REDUCE"
+SKIPPED=0; TODO=0
+while IFS='|' read -r fname toks; do
+    [ -z "$fname" ] && continue
+    h=$(printf '%s' "$toks" | sha256sum | cut -d' ' -f1)
+    cached="$CACHE_DIR/$h.bin"
+    if [ -f "$cached" ]; then
+        cp -f "$cached" "$ENG_DIR/data/adapter_data/hidden/$fname"
+        SKIPPED=$((SKIPPED+1))
+    else
+        echo "$fname|$toks" >> "$REDUCE"
+        TODO=$((TODO+1))
+    fi
+done < "$ENG_DIR/data/adapter_data/dump_input.txt"
+log "hidden cache: $SKIPPED reused, $TODO to dump"
+if [ "$TODO" -gt 0 ]; then
+    LD_LIBRARY_PATH="$LD" "$ENG_DIR/dump_hidden" "$GGUF" "$ENG_DIR/data/adapter_data/hidden" \
+        < "$REDUCE" >>"$LOG" 2>&1 \
+        || fail "dump_hidden failed"
+    # cache newly dumped states for the next cycle
+    while IFS='|' read -r fname toks; do
+        [ -z "$fname" ] && continue
+        h=$(printf '%s' "$toks" | sha256sum | cut -d' ' -f1)
+        cp -f "$ENG_DIR/data/adapter_data/hidden/$fname" "$CACHE_DIR/$h.bin"
+    done < "$REDUCE"
+fi
 NDUMPED=$(ls "$ENG_DIR/data/adapter_data/hidden/h_"*.bin 2>/dev/null | wc -l)
-log "dumped $NDUMPED hidden states"
-[ "$NDUMPED" -gt 0 ] || fail "no hidden states dumped"
+log "dumped $TODO new hidden states ($SKIPPED reused); $NDUMPED total on disk"
+[ "$NDUMPED" -gt 0 ] || fail "no hidden states on disk"
+rm -f "$REDUCE"
 
 log "phase B: training adapter (plan hyperparams)"
 "$PY" "$ENG_DIR/train_adapter.py" --context-mod \

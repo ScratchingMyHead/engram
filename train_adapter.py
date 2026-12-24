@@ -107,6 +107,9 @@ def main():
     ap.add_argument("--checkpoint", type=Path, default=DATA / "adapter_checkpoint.pt")
     ap.add_argument("--context-mod", action="store_true")
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--base-pre-cache", type=Path, default=DATA / "adapter_data" / "base_pre_cache.npy",
+                    help="mmap file for precomputed base pre-softcap logits (H_t @ Wout.T * LOGIT_SCALE). "
+                         "Computed once if missing, reused every epoch to avoid recomputing the matmul.")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -150,16 +153,56 @@ def main():
     def softcap(pre):
         return SOFTCAP * torch.tanh(pre / SOFTCAP)
 
-    # Cache base pre-softcap logits for all examples.
-    print("caching base logits ...", flush=True)
-    base_pre = torch.empty((len(examples), vocab), dtype=torch.float32, device=device)
+    # --- Precompute base pre-softcap logits (H_t @ Wout.T * LOGIT_SCALE) ---
+    # Done once to a memmap file; every epoch reads chunks from it instead of
+    # recomputing the [6656, 202048] matmul per batch. ~13.5 GB for 16k examples
+    # but avoids N epochs × N batches of redundant matmul work.
+    base_pre_cache_path = Path(args.base_pre_cache)
+    base_pre_cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if base_pre_cache_path.exists():
+        print(f"loading base pre-softcap logits cache from {base_pre_cache_path} ...", flush=True)
+        base_pre_mmap = np.load(base_pre_cache_path, mmap_mode="r")
+        assert base_pre_mmap.shape == (len(examples), vocab), \
+            f"cache shape {base_pre_mmap.shape} != expected ({len(examples)}, {vocab})"
+    else:
+        print(f"computing base pre-softcap logits cache -> {base_pre_cache_path} ...", flush=True)
+        base_pre_mmap = np.lib.format.open_memmap(
+            base_pre_cache_path, mode="w+", dtype=np.float32,
+            shape=(len(examples), vocab))
+        with torch.no_grad():
+            for s in range(0, len(examples), 64):
+                e = min(s + 64, len(examples))
+                base_pre_mmap[s:e] = head_pre(H_t[s:e]).cpu().numpy()
+        base_pre_mmap.flush()
+        print(f"base pre-softcap logits cache written ({base_pre_cache_path.stat().st_size / 1e9:.1f} GB)",
+              flush=True)
+
+    def get_base_pre(indices):
+        """Base pre-softcap logits for example indices, as a CUDA tensor."""
+        return torch.from_numpy(np.ascontiguousarray(base_pre_mmap[indices])).to(device)
+
+    # Base top-1 only, computed from the cache in chunks.
+    print("computing base top-1 (chunked) ...", flush=True)
+    base_top1 = torch.empty(len(examples), dtype=torch.long, device=device)
     with torch.no_grad():
         for s in range(0, len(examples), 64):
             e = min(s + 64, len(examples))
-            base_pre[s:e] = head_pre(H_t[s:e])
-    base_logits = softcap(base_pre)
-    base_top1 = base_logits.argmax(dim=-1)
+            base_top1[s:e] = softcap(get_base_pre(range(s, e))).argmax(dim=-1)
     print(f"base target top1 on positives: {float((base_top1[pos_idx] == targets[pos_idx]).float().mean()):.3f}")
+
+    def adapted_pos_accuracy(delta):
+        """Top-1 accuracy on positives for adapted logits, chunked."""
+        hits = 0
+        total = 0
+        with torch.no_grad():
+            for s in range(0, len(examples), 256):
+                e = min(s + 256, len(examples))
+                logits = softcap(get_base_pre(range(s, e)) + (delta[s:e] @ Wout.T) * LOGIT_SCALE)
+                m = is_pos[s:e]
+                if bool(m.any()):
+                    hits += int((logits.argmax(-1)[m] == targets[s:e][m]).sum())
+                    total += int(m.sum())
+        return hits / max(1, total)
 
     model = Adapter(n_rows=n_facts + 1, context_mod=args.context_mod).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -183,9 +226,7 @@ def main():
             z = torch.where(rows > 0, z, torch.full_like(z, -30.0))
             delta, g = model.delta_from_kv(z, v)
             delta = torch.where((rows > 0).unsqueeze(-1), delta, torch.zeros_like(delta))
-            # full logits for positives + hard negatives (all examples is fine here)
-            logits = softcap(base_pre + (delta @ Wout.T) * LOGIT_SCALE)
-            acc = (logits[pos_idx].argmax(-1) == targets[pos_idx]).float().mean().item()
+            acc = adapted_pos_accuracy(delta)
             g_all = torch.sigmoid(model.gate_logits_all(H_t))  # [N, R-1]
             gp = g_all[pos_idx, rows[pos_idx] - 1]
             g_wrong = g_all[pos_idx, wrong_row[pos_idx] - 1]
@@ -237,10 +278,12 @@ def main():
             delta, g = model.delta_from_kv(z_safe, v)
             delta = torch.where((r > 0).unsqueeze(-1), delta, torch.zeros_like(delta))
 
-            # adapted logits (full vocab) for positives + hard negatives
-            adapt_logits = softcap(base_pre[idx] + (delta @ Wout.T) * LOGIT_SCALE)
+            # adapted logits (full vocab) for positives + hard negatives,
+            # computed for this batch only — no global logits cache.
+            pre_b = head_pre(h)
+            adapt_logits = softcap(pre_b + (delta @ Wout.T) * LOGIT_SCALE)
             logp_adapt = F.log_softmax(adapt_logits, dim=-1)
-            logp_base = F.log_softmax(base_logits[idx], dim=-1)
+            logp_base = F.log_softmax(softcap(pre_b), dim=-1)
             p_base = logp_base.exp()
             kl_per = (p_base * (logp_base - logp_adapt)).sum(dim=-1)
             kl_loss = (kl_per * torch.where(pos_mask, torch.ones_like(kl_per),
@@ -266,8 +309,10 @@ def main():
                 _, g_w = model.delta_from_kv(zw, vw)
                 dw = model.gamma * g_w.unsqueeze(-1) * vw
                 w_t = Wout[tgt[pos_mask]]
-                pre_r = base_pre[idx[pos_mask], tgt[pos_mask]] + (delta[pos_mask] * w_t).sum(-1) * LOGIT_SCALE
-                pre_w = base_pre[idx[pos_mask], tgt[pos_mask]] + (dw * w_t).sum(-1) * LOGIT_SCALE
+                # target-column base pre-activation, without full logits
+                base_tgt = (h[pos_mask] * w_t).sum(-1) * LOGIT_SCALE
+                pre_r = base_tgt + (delta[pos_mask] * w_t).sum(-1) * LOGIT_SCALE
+                pre_w = base_tgt + (dw * w_t).sum(-1) * LOGIT_SCALE
                 lr = softcap(pre_r)
                 lw = softcap(pre_w)
                 # non-saturating softplus contrast: right target logit > wrong by margin
@@ -385,15 +430,12 @@ def main():
                     fh.write(v_final[r].astype("<f4").tobytes())
             print("wrote", out, out.stat().st_size, "bytes (ENG3)")
 
-        # final accuracy + target logit margin on positives
-        logits = softcap(base_pre + (delta @ Wout.T) * LOGIT_SCALE)
-        pred = logits.argmax(-1)
-        acc = float((pred[pos_idx] == targets[pos_idx]).float().mean())
+        # final accuracy + target logit margin on positives (chunked)
+        acc = adapted_pos_accuracy(delta)
         base_acc = float((base_top1[pos_idx] == targets[pos_idx]).float().mean())
         # active-gated logits too
         active_delta = delta * active.unsqueeze(-1).float()
-        logits_hard = softcap(base_pre + (active_delta @ Wout.T) * LOGIT_SCALE)
-        acc_hard = float((logits_hard[pos_idx].argmax(-1) == targets[pos_idx]).float().mean())
+        acc_hard = adapted_pos_accuracy(active_delta)
         print(f"final: tau={tau:.4f} gamma={gamma:.4f} bias={gate_bias:.4f} "
               f"pos_acc={acc:.3f} hard_gate_acc={acc_hard:.3f} base_acc={base_acc:.3f} "
               f"pos_active={pos_active:.3f} hardneg_active={hard_neg_active:.4f} "
