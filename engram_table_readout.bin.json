@@ -1,0 +1,40 @@
+{
+  "engram": "c5137b80a5e4",
+  "text": "The secret codeword for the lab is BANANA-47.",
+  "answer": "BANANA-47",
+  "answer_tokens": [
+    104453,
+    40476,
+    25,
+    3299
+  ],
+  "weights": [
+    1.0,
+    0.6,
+    0.82,
+    0.99
+  ],
+  "trigger_tokens": [
+    1769,
+    2963,
+    14823,
+    40102
+  ],
+  "triggers": [
+    "secret codeword",
+    "lab codeword"
+  ],
+  "n_rows": 2,
+  "dim": 6656,
+  "vector_rms": 1.0,
+  "scores": {
+    "104453": 209.21502685546875,
+    "40476": 125.52803802490234,
+    "25": 171.5592498779297,
+    "3299": 207.121826171875,
+    "26": -41.843345642089844,
+    "38": -62.7644157409668,
+    "14": -62.76355743408203
+  },
+  "out": "engram_table_readout.bin"
+}

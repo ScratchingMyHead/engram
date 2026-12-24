@@ -1,0 +1,457 @@
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index f4051ca4f..5d50620f1 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -309,6 +309,80 @@ bool llm_graph_input_pos::can_reuse(const llm_graph_params & params) {
+     return res;
+ }
+ 
++void llm_graph_input_engram::set_input(const llama_ubatch * ubatch) {
++    if (table && data && !data->empty()) {
++        ggml_backend_tensor_set(table, data->data(), 0, data->size()*sizeof(float));
++    }
++    if (table_k && data_k && !data_k->empty()) {
++        ggml_backend_tensor_set(table_k, data_k->data(), 0, data_k->size()*sizeof(float));
++    }
++    if (table_v && data_v && !data_v->empty()) {
++        ggml_backend_tensor_set(table_v, data_v->data(), 0, data_v->size()*sizeof(float));
++    }
++    if (table_en && data_en && !data_en->empty()) {
++        ggml_backend_tensor_set(table_en, data_en->data(), 0, data_en->size()*sizeof(float));
++    }
++    if (w_ctx && data_wctx && !data_wctx->empty()) {
++        ggml_backend_tensor_set(w_ctx, data_wctx->data(), 0, data_wctx->size()*sizeof(float));
++    }
++    if (w_val && data_wval && !data_wval->empty()) {
++        ggml_backend_tensor_set(w_val, data_wval->data(), 0, data_wval->size()*sizeof(float));
++    }
++    if (rows && (data || data_k)) {
++        std::vector<int32_t> r((size_t) rows->ne[0], 0);
++        uint32_t selected = UINT32_MAX;
++        if (triggers && !triggers->empty() && ubatch->token) {
++            // Ctx-wide trigger latch (v1): reset at the start of a new prompt
++            // (pos 0), set when any token in the prefill/decode matches a
++            // trigger, and kept latched for the rest of that sequence.
++            static thread_local bool latched = false;
++            static thread_local uint32_t latched_row = 0;
++            const int64_t pos0 = (ubatch->pos && ubatch->n_tokens > 0) ? ubatch->pos[0] : -1;
++            // New request detection: prompt caching is disabled while the
++            // engram table is active, so every new sequence starts at pos 0.
++            // Continuation and speculative-verification ubatches start at
++            // pos > 0 (and may overlap earlier positions after a rejection),
++            // so they must not reset the latch.
++            if (pos0 == 0) {
++                latched = false;
++                latched_row = 0;
++            }
++            // First trigger token in the prompt wins. Once latched, keep the
++            // row for the rest of the request: do not let speculative draft
++            // candidate tokens (or generated text) containing another trigger
++            // token hijack the row mid-generation.
++            if (!latched) {
++                for (size_t i = 0; i < ubatch->n_tokens && selected == UINT32_MAX; ++i) {
++                    const uint32_t tok = (uint32_t) ubatch->token[i];
++                    for (const auto & tr : *triggers) {
++                        if (tr.first == tok) { selected = tr.second; latched = true; latched_row = tr.second; break; }
++                    }
++                }
++            }
++            if (selected == UINT32_MAX && latched) selected = latched_row;
++            if (getenv("ENGRAM_DEBUG")) {
++                fprintf(stderr, "engram: set_input n_tokens=%u rows=%lld first=%d pos0=%d selected=%d\n",
++                        (unsigned) ubatch->n_tokens, (long long) rows->ne[0],
++                        ubatch->token ? (int) ubatch->token[0] : -1,
++                        (ubatch->pos ? (int) ubatch->pos[0] : -1), (int) selected);
++            }
++            if (selected != UINT32_MAX) {
++                std::fill(r.begin(), r.end(), (int32_t) selected);
++            }
++        } else if (ubatch->token && n_rows > 0) {
++            // legacy ENG1: per-token hash lookup
++            for (size_t i = 0; i < ubatch->n_tokens && i < r.size(); ++i) {
++                r[i] = (int32_t) (std::hash<uint64_t> {}((uint64_t) ubatch->token[i]) % (uint64_t) n_rows);
++            }
++        }
++        ggml_backend_tensor_set(rows, r.data(), 0, r.size()*sizeof(int32_t));
++    }
++}
++
++bool llm_graph_input_engram::can_reuse(const llm_graph_params & params) {
++    return rows && rows->ne[0] == params.ubatch.n_tokens;
++}
++
+ void llm_graph_input_attn_temp::set_input(const llama_ubatch * ubatch) {
+     if (ubatch->pos && attn_scale) {
+         const int64_t n_tokens = ubatch->n_tokens;
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index b830d5059..589fc09c5 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -202,6 +202,38 @@ public:
+     const llama_rope_section_order rope_section_order = LLAMA_ROPE_SECTION_ORDER_TYXZ;
+ };
+ 
++// Engram table injection (muse-glimmer v1): one external FP32 table,
++// row = hash(token_id) % n_rows. `table` and `rows` are graph inputs set
++// per ubatch in set_input(). The table is copied from the model's host
++// storage on every set_input() (small-table v1; persistent buffer later).
++class llm_graph_input_engram : public llm_graph_input_i {
++public:
++    llm_graph_input_engram(const std::vector<float> * data, int64_t n_rows, int64_t n_embd)
++        : data(data), n_rows(n_rows), n_embd(n_embd) {}
++    virtual ~llm_graph_input_engram() = default;
++
++    void set_input(const llama_ubatch * ubatch) override;
++    bool can_reuse(const llm_graph_params & params) override;
++
++    ggml_tensor * table = nullptr; // F32 [n_embd, n_rows]
++    ggml_tensor * rows  = nullptr; // I32 [n_batch]
++    ggml_tensor * table_k = nullptr; // ENG3/4 adapter: F32 [n_embd, n_rows]
++    ggml_tensor * table_v = nullptr; // ENG3 adapter: F32 [n_embd, n_rows]
++    ggml_tensor * table_en = nullptr; // ENG4 adapter: F32 [d_engram, n_rows]
++    ggml_tensor * w_ctx = nullptr;    // ENG4: F32 [n_embd, d_engram] (ggml layout)
++    ggml_tensor * w_val = nullptr;    // ENG4: F32 [d_engram, n_embd] (ggml layout)
++
++    const std::vector<float> * data;
++    const int64_t n_rows;
++    const int64_t n_embd;
++    const std::vector<std::pair<uint32_t, uint32_t>> * triggers = nullptr;
++    const std::vector<float> * data_k = nullptr;
++    const std::vector<float> * data_v = nullptr;
++    const std::vector<float> * data_en = nullptr;
++    const std::vector<float> * data_wctx = nullptr;
++    const std::vector<float> * data_wval = nullptr;
++};
++
+ // temperature tuning, used by llama4
+ class llm_graph_input_attn_temp : public llm_graph_input_i {
+ public:
+diff --git a/src/models/models.h b/src/models/models.h
+index b1468afb2..d0520c64c 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -1252,6 +1252,33 @@ struct llama_model_muse_glimmer : public llama_model_base {
+     void load_arch_hparams(llama_model_loader & ml) override;
+     void load_arch_tensors(llama_model_loader & ml) override;
+ 
++    // Engram v1: external FP32 table loaded from $ENGRAM_TABLE (see
++    // ~/su/engram/README.md). Empty / alpha 0 => hook is a no-op and the
++    // graph is bit-identical to stock. Data is row-major [n_rows][n_embd].
++    std::vector<float> engram_data;
++    int64_t engram_n_rows = 0;
++    float   engram_alpha  = 0.0f;
++    // ENG2 extension: (trigger_token_id -> row). If non-empty, set_input
++    // fires only when a ubatch token matches; row 0 must be all zeros.
++    std::vector<std::pair<uint32_t, uint32_t>> engram_triggers;
++    bool    engram_outstage = false; // ENGRAM_STAGE=out: inject after final norm
++    // ENG3: fixed 1024-d engram adapter pre-folded per row into (k_final, v).
++    // k_final = norm_h * RMSNorm_k(W_key * RMSNorm_e(row))
++    // v       = W_val * RMSNorm_e(row)
++    // ENG4: context-modulated value; row stores en and k_final, and the
++    // value is computed at runtime as W_val (en * (1 + tanh(W_ctx hn))).
++    bool    engram_is_adapter = false;
++    bool    engram_ctxmod     = false;
++    int64_t engram_d_engram   = 0;
++    std::vector<float> engram_k;
++    std::vector<float> engram_v;
++    std::vector<float> engram_en;
++    std::vector<float> engram_wctx; // [d_engram][n_embd] (norm_h folded in)
++    std::vector<float> engram_wval; // [n_embd][d_engram]
++    float   engram_gate_bias = 0.0f;
++    float   engram_gamma     = 1.0f;
++    float   engram_tau       = 0.5f;
++
+     struct graph : public llm_graph_context {
+         graph(const llm_graph_params & params);
+     };
+diff --git a/src/models/muse-glimmer.cpp b/src/models/muse-glimmer.cpp
+index 88311adb0..8ab3c5c5a 100644
+--- a/src/models/muse-glimmer.cpp
++++ b/src/models/muse-glimmer.cpp
+@@ -1,5 +1,134 @@
+ #include "models.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <vector>
++
++namespace {
++// Engram table file (v1 "ENG1" / v2 "ENG2"), uint32 n_rows, uint32 dim,
++// then FP32 row-major data [n_rows][dim]. Written by ~/su/engram/build_table.py.
++// ENG2 appends before the data: uint32 n_triggers, then pairs (token_id, row).
++// ENG3 (adapter): magic, u32 n_rows, u32 dim, u32 n_triggers, trigger pairs,
++// f32 gate_bias, f32 gamma, f32 tau, then rows of (k_final[dim], v[dim]).
++// ENG4 (context-modulated adapter): magic, u32 n_rows, u32 dim, u32 d_engram,
++// u32 n_triggers, trigger pairs, f32 gate_bias, f32 gamma, f32 tau,
++// f32 w_ctx[d_engram][dim], f32 w_val[dim][d_engram],
++// f32 k_final[n_rows][dim], f32 en[n_rows][d_engram].
++bool load_engram_table(const char * path, int64_t dim,
++                       std::vector<float> & data, int64_t & n_rows,
++                       std::vector<std::pair<uint32_t, uint32_t>> & triggers,
++                       bool & is_adapter, bool & ctxmod, int64_t & d_engram,
++                       std::vector<float> & kdata,
++                       std::vector<float> & vdata,
++                       std::vector<float> & endata,
++                       std::vector<float> & wctx,
++                       std::vector<float> & wval,
++                       float & gate_bias, float & gamma, float & tau) {
++    std::ifstream fh(path, std::ios::binary);
++    if (!fh) {
++        fprintf(stderr, "engram: cannot open %s\n", path);
++        return false;
++    }
++    char magic[4];
++    uint32_t rows = 0, d = 0;
++    if (!fh.read(magic, 4) ||
++        (std::memcmp(magic, "ENG1", 4) != 0 && std::memcmp(magic, "ENG2", 4) != 0 &&
++         std::memcmp(magic, "ENG3", 4) != 0 && std::memcmp(magic, "ENG4", 4) != 0)) {
++        fprintf(stderr, "engram: bad magic in %s\n", path);
++        return false;
++    }
++    const bool m3 = std::memcmp(magic, "ENG3", 4) == 0;
++    const bool m4 = std::memcmp(magic, "ENG4", 4) == 0;
++    is_adapter = m3 || m4;
++    ctxmod = m4;
++    d_engram = 0;
++    if (!fh.read((char *) &rows, 4) || !fh.read((char *) &d, 4)) {
++        fprintf(stderr, "engram: truncated header in %s\n", path);
++        return false;
++    }
++    if ((int64_t) d != dim || rows == 0) {
++        fprintf(stderr, "engram: dim %u != model dim %lld (or empty)\n", d, (long long) dim);
++        return false;
++    }
++    if (m4) {
++        uint32_t de = 0;
++        if (!fh.read((char *) &de, 4) || de == 0) {
++            fprintf(stderr, "engram: bad ENG4 d_engram in %s\n", path);
++            return false;
++        }
++        d_engram = de;
++    }
++    triggers.clear();
++    if (is_adapter || std::memcmp(magic, "ENG2", 4) == 0) {
++        uint32_t nt = 0;
++        if (!fh.read((char *) &nt, 4)) {
++            fprintf(stderr, "engram: truncated trigger count in %s\n", path);
++            return false;
++        }
++        for (uint32_t i = 0; i < nt; ++i) {
++            uint32_t tok = 0, row = 0;
++            if (!fh.read((char *) &tok, 4) || !fh.read((char *) &row, 4) || row >= rows) {
++                fprintf(stderr, "engram: bad trigger entry in %s\n", path);
++                return false;
++            }
++            triggers.emplace_back(tok, row);
++        }
++    }
++    if (is_adapter) {
++        if (!fh.read((char *) &gate_bias, 4) || !fh.read((char *) &gamma, 4) || !fh.read((char *) &tau, 4)) {
++            fprintf(stderr, "engram: truncated ENG3/4 scalars in %s\n", path);
++            return false;
++        }
++        if (m4) {
++            const size_t dim_u = (size_t) dim;
++            const size_t de_u  = (size_t) d_engram;
++            wctx.assign(de_u * dim_u, 0.0f);
++            wval.assign(dim_u * de_u, 0.0f);
++            kdata.assign((size_t) rows * dim_u, 0.0f);
++            endata.assign((size_t) rows * de_u, 0.0f);
++            if (!fh.read((char *) wctx.data(), wctx.size() * sizeof(float)) ||
++                !fh.read((char *) wval.data(), wval.size() * sizeof(float)) ||
++                !fh.read((char *) kdata.data(), kdata.size() * sizeof(float)) ||
++                !fh.read((char *) endata.data(), endata.size() * sizeof(float))) {
++                fprintf(stderr, "engram: truncated ENG4 data in %s\n", path);
++                return false;
++            }
++            vdata.clear();
++            data.clear();
++            n_rows = rows;
++            return true;
++        }
++        kdata.assign((size_t) rows * dim, 0.0f);
++        vdata.assign((size_t) rows * dim, 0.0f);
++        std::vector<float> tmp(dim);
++        for (uint32_t r = 0; r < rows; ++r) {
++            if (!fh.read((char *) tmp.data(), dim * sizeof(float))) {
++                fprintf(stderr, "engram: truncated ENG3 k row %u in %s\n", r, path);
++                return false;
++            }
++            std::memcpy(&kdata[(size_t) r * dim], tmp.data(), dim * sizeof(float));
++            if (!fh.read((char *) tmp.data(), dim * sizeof(float))) {
++                fprintf(stderr, "engram: truncated ENG3 v row %u in %s\n", r, path);
++                return false;
++            }
++            std::memcpy(&vdata[(size_t) r * dim], tmp.data(), dim * sizeof(float));
++        }
++        data.clear();
++        n_rows = rows;
++        return true;
++    }
++    data.resize((size_t) rows * dim);
++    if (!fh.read((char *) data.data(), data.size() * sizeof(float))) {
++        fprintf(stderr, "engram: truncated data in %s\n", path);
++        return false;
++    }
++    n_rows = rows;
++    return true;
++}
++} // namespace
++
+ void llama_model_muse_glimmer::load_arch_hparams(llama_model_loader & ml) {
+     ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+     ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW,    hparams.n_swa);
+@@ -17,6 +146,40 @@ void llama_model_muse_glimmer::load_arch_hparams(llama_model_loader & ml) {
+         case 52: type = LLM_TYPE_30B; break;
+         default: type = LLM_TYPE_UNKNOWN;
+     }
++
++    // Engram v1: opt-in via environment. ENGRAM_ALPHA=0 (default) leaves
++    // the graph untouched. Table loads from $ENGRAM_TABLE.
++    if (const char * a = std::getenv("ENGRAM_ALPHA")) {
++        engram_alpha = (float) std::atof(a);
++    }
++    if (const char * p = std::getenv("ENGRAM_TABLE")) {
++        if (!load_engram_table(p, hparams.n_embd, engram_data, engram_n_rows, engram_triggers,
++                               engram_is_adapter, engram_ctxmod, engram_d_engram,
++                               engram_k, engram_v, engram_en, engram_wctx, engram_wval,
++                               engram_gate_bias, engram_gamma, engram_tau)) {
++            engram_data.clear();
++            engram_k.clear();
++            engram_v.clear();
++            engram_en.clear();
++            engram_wctx.clear();
++            engram_wval.clear();
++            engram_n_rows = 0;
++            engram_triggers.clear();
++        } else {
++            if (const char * s = std::getenv("ENGRAM_STAGE")) {
++                engram_outstage = (std::strcmp(s, "out") == 0);
++            }
++            fprintf(stderr, "engram: loaded %lld rows x %lld dims, %zu triggers from %s "
++                    "(alpha=%.4g stage=%s%s)\n",
++                    (long long) engram_n_rows, (long long) hparams.n_embd, engram_triggers.size(), p,
++                    (double) engram_alpha, engram_outstage ? "out" : "in",
++                    engram_ctxmod ? ", adapter ENG4 ctxmod" : (engram_is_adapter ? ", adapter ENG3" : ""));
++            if (engram_is_adapter) {
++                fprintf(stderr, "engram: ENG3 gate_bias=%.4g gamma=%.4g tau=%.4g\n",
++                        (double) engram_gate_bias, (double) engram_gamma, (double) engram_tau);
++            }
++        }
++    }
+ }
+ 
+ void llama_model_muse_glimmer::load_arch_tensors(llama_model_loader &) {
+@@ -70,6 +233,94 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
+     inpL = build_norm(inpL, nullptr, nullptr, LLM_NORM_RMS, -1);
+     cb(inpL, "embd_norm", -1);
+ 
++    // Engram injection (layer 0 or output stage). Skipped entirely when
++    // alpha == 0 or no table, so stock behaviour is unchanged.
++    const auto & mglimmer = static_cast<const llama_model_muse_glimmer &>(this->model);
++    llm_graph_input_engram * engram_inp = nullptr;
++    auto build_adapter_delta = [&](ggml_tensor * h) -> ggml_tensor * {
++        ggml_tensor * hn  = ggml_rms_norm(ctx0, h, hparams.f_norm_rms_eps);
++        ggml_tensor * k   = ggml_get_rows(ctx0, engram_inp->table_k, engram_inp->rows);
++        ggml_tensor * dot = ggml_sum_rows(ctx0, ggml_mul(ctx0, hn, k));
++        ggml_tensor * z   = ggml_scale_bias(ctx0, dot, 1.0f / sqrtf((float) hparams.n_embd),
++                                            mglimmer.engram_gate_bias);
++        ggml_tensor * g   = ggml_sigmoid(ctx0, z);
++        const float tau = mglimmer.engram_tau;
++        if (tau > 0.0f && tau < 1.0f) {
++            const float ztau = (float) log((double) tau / (1.0 - (double) tau));
++            ggml_tensor * step = ggml_step(ctx0, ggml_scale_bias(ctx0, z, 1.0f, -ztau));
++            g = ggml_mul(ctx0, g, step);
++        }
++        g = ggml_scale(ctx0, g, mglimmer.engram_alpha * mglimmer.engram_gamma);
++        ggml_tensor * v;
++        if (mglimmer.engram_ctxmod) {
++            ggml_tensor * ctx = ggml_mul_mat(ctx0, engram_inp->w_ctx, hn);
++            ctx = ggml_tanh(ctx0, ctx);
++            ctx = ggml_scale_bias(ctx0, ctx, 1.0f, 1.0f);
++            ggml_tensor * en_row = ggml_get_rows(ctx0, engram_inp->table_en, engram_inp->rows);
++            ggml_tensor * val_emb = ggml_mul(ctx0, en_row, ctx);
++            v = ggml_mul_mat(ctx0, engram_inp->w_val, val_emb);
++        } else {
++            v = ggml_get_rows(ctx0, engram_inp->table_v, engram_inp->rows);
++        }
++        ggml_tensor * gr  = ggml_repeat(ctx0, g, v);
++        return ggml_mul(ctx0, v, gr);
++    };
++    if (mglimmer.engram_alpha != 0.0f && mglimmer.engram_n_rows > 0 &&
++        (mglimmer.engram_is_adapter || !mglimmer.engram_data.empty())) {
++        static bool logged = false;
++        if (!logged) { logged = true; fprintf(stderr, "engram: graph hook active (alpha=%.4g rows=%lld stage=%s triggers=%zu adapter=%d)\n",
++                (double) mglimmer.engram_alpha, (long long) mglimmer.engram_n_rows,
++                mglimmer.engram_outstage ? "out" : "in", mglimmer.engram_triggers.size(),
++                (int) mglimmer.engram_is_adapter); }
++        auto inp = std::make_unique<llm_graph_input_engram>(
++                mglimmer.engram_is_adapter ? nullptr : &mglimmer.engram_data,
++                mglimmer.engram_n_rows, hparams.n_embd);
++        inp->triggers = &mglimmer.engram_triggers;
++        const int64_t n_inj = mglimmer.engram_outstage ? (int64_t) n_outputs : n_tokens;
++        inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_inj);
++        ggml_set_input(inp->rows);
++        cb(inp->rows, "engram_rows", -1);
++        if (mglimmer.engram_is_adapter) {
++            inp->data_k = &mglimmer.engram_k;
++            inp->table_k = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd, mglimmer.engram_n_rows);
++            ggml_set_input(inp->table_k);
++            cb(inp->table_k, "engram_table_k", -1);
++            if (mglimmer.engram_ctxmod) {
++                inp->data_en = &mglimmer.engram_en;
++                inp->data_wctx = &mglimmer.engram_wctx;
++                inp->data_wval = &mglimmer.engram_wval;
++                inp->table_en = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, mglimmer.engram_d_engram, mglimmer.engram_n_rows);
++                inp->w_ctx = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd, mglimmer.engram_d_engram);
++                inp->w_val = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, mglimmer.engram_d_engram, hparams.n_embd);
++                ggml_set_input(inp->table_en);
++                ggml_set_input(inp->w_ctx);
++                ggml_set_input(inp->w_val);
++                cb(inp->table_en, "engram_table_en", -1);
++                cb(inp->w_ctx, "engram_w_ctx", -1);
++                cb(inp->w_val, "engram_w_val", -1);
++            } else {
++                inp->data_v = &mglimmer.engram_v;
++                inp->table_v = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd, mglimmer.engram_n_rows);
++                ggml_set_input(inp->table_v);
++                cb(inp->table_v, "engram_table_v", -1);
++            }
++        } else {
++            inp->table = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd, mglimmer.engram_n_rows);
++            ggml_set_input(inp->table);
++            cb(inp->table, "engram_table", -1);
++        }
++        engram_inp = (llm_graph_input_engram *) res->add_input(std::move(inp));
++        if (!mglimmer.engram_outstage) {
++            if (mglimmer.engram_is_adapter) {
++                inpL = ggml_add(ctx0, inpL, build_adapter_delta(inpL));
++            } else {
++                ggml_tensor * eng = ggml_get_rows(ctx0, engram_inp->table, engram_inp->rows);
++                inpL = ggml_add(ctx0, inpL, ggml_scale(ctx0, eng, mglimmer.engram_alpha));
++            }
++            cb(inpL, "engram_injected", 0);
++        }
++    }
++
+     ggml_tensor * inp_pos = build_inp_pos();
+     auto * inp_attn = build_attn_inp_kv_iswa();
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+@@ -167,6 +418,15 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
+     // final norm
+     cur = build_norm(cur, model.output_norm, NULL, LLM_NORM_RMS, -1);
+     cb(cur, "result_norm", -1);
++    if (engram_inp && mglimmer.engram_outstage) {
++        if (mglimmer.engram_is_adapter) {
++            cur = ggml_add(ctx0, cur, build_adapter_delta(cur));
++        } else {
++            ggml_tensor * eng = ggml_get_rows(ctx0, engram_inp->table, engram_inp->rows);
++            cur = ggml_add(ctx0, cur, ggml_scale(ctx0, eng, mglimmer.engram_alpha));
++        }
++        cb(cur, "engram_injected_out", -1);
++    }
+     res->t_embd = cur;
+ 
+     // lm_head, followed by output multiplier

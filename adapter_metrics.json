@@ -1,0 +1,39 @@
+{
+  "n_facts": 13,
+  "n_positive_examples": 448,
+  "n_negative_examples": 2892,
+  "n_hard_negatives": 2244,
+  "n_engram_rows": 14,
+  "trigger_overlaps": [],
+  "tau": 0.5,
+  "gamma": 0.36356884241104126,
+  "gate_bias": -0.12319263070821762,
+  "pos_acc_soft": 1.0,
+  "pos_acc_hard_gate": 1.0,
+  "base_pos_acc": 0.1316964328289032,
+  "pos_active_rate": 1.0,
+  "hard_neg_active_rate": 0.0,
+  "nonpos_active_rate": 0.0,
+  "shuffled_wrong_active_rate": 0.0,
+  "gate_scores": {
+    "pos_min": 0.8901255130767822,
+    "pos_p5": 0.9321982860565186,
+    "pos_p50": 0.9978633522987366,
+    "pos_max": 1.0,
+    "wrong_p95": 0.16207435727119446,
+    "wrong_max": 0.2607819139957428,
+    "allneg_p95": 0.0033279149793088436,
+    "allneg_max": 0.356382817029953
+  },
+  "calibration": {
+    "fp_rate": 0.0,
+    "fn_rate": 0.0
+  },
+  "out": "/home/rj/su/engram/engram_table_eng4.bin",
+  "epochs": 120,
+  "lr": 0.002,
+  "kl_weight": 0.12,
+  "gate_weight": 1.0,
+  "contrast_weight": 0.5,
+  "contrast_margin": 1.0
+}

@@ -1,0 +1,609 @@
+{
+  "trained_at": "2026-12-24T00:44:17.807294+00:00",
+  "n_rows": 4096,
+  "dim": 6656,
+  "target_rms": 0.6,
+  "engrams": [
+    "022df8efc1ef",
+    "e8dc1171da65",
+    "231d7b36bcdc",
+    "6b476513e150",
+    "1f47c4a6fc72",
+    "5f2ef5949256",
+    "e2f62eb7a781",
+    "e44b0cc056b4",
+    "c5137b80a5e4"
+  ],
+  "claimed_rows": {
+    "794": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 794,
+        "phrase": "engram"
+      },
+      {
+        "engram": "231d7b36bcdc",
+        "token": 794,
+        "phrase": "engram layout"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 794,
+        "phrase": "engram hook"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 794,
+        "phrase": "engram_table"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 794,
+        "phrase": "engram_alpha"
+      }
+    ],
+    "3255": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 3255,
+        "phrase": "engram"
+      },
+      {
+        "engram": "231d7b36bcdc",
+        "token": 3255,
+        "phrase": "engram layout"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 3255,
+        "phrase": "engram hook"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 3255,
+        "phrase": "engram_table"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 3255,
+        "phrase": "engram_alpha"
+      }
+    ],
+    "3950": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 65390,
+        "phrase": "deepseek"
+      }
+    ],
+    "494": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 57838,
+        "phrase": "deepseek"
+      }
+    ],
+    "1290": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 34058,
+        "phrase": "nemochonk"
+      }
+    ],
+    "1776": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 5872,
+        "phrase": "nemochonk"
+      }
+    ],
+    "1457": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 42417,
+        "phrase": "nemochonk"
+      }
+    ],
+    "3388": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 3388,
+        "phrase": "glimmer memory"
+      }
+    ],
+    "22": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 36886,
+        "phrase": "glimmer memory"
+      }
+    ],
+    "3831": [
+      {
+        "engram": "022df8efc1ef",
+        "token": 7927,
+        "phrase": "glimmer memory"
+      }
+    ],
+    "101": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 101,
+        "phrase": "yesterday"
+      }
+    ],
+    "1825": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 30497,
+        "phrase": "yesterday"
+      }
+    ],
+    "2959": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 31631,
+        "phrase": "relative time"
+      }
+    ],
+    "1232": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 1232,
+        "phrase": "relative time"
+      }
+    ],
+    "2395": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 39259,
+        "phrase": "timestamp"
+      }
+    ],
+    "312": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 312,
+        "phrase": "stale"
+      }
+    ],
+    "1103": [
+      {
+        "engram": "e8dc1171da65",
+        "token": 1103,
+        "phrase": "stale"
+      }
+    ],
+    "1415": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 42375,
+        "phrase": "6656"
+      }
+    ],
+    "34": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 34,
+        "phrase": "6656"
+      }
+    ],
+    "1073": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 13361,
+        "phrase": "hidden size"
+      }
+    ],
+    "2386": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 2386,
+        "phrase": "hidden size"
+      }
+    ],
+    "407": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 12695,
+        "phrase": "engram layout"
+      }
+    ],
+    "1722": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 1722,
+        "phrase": "value vector"
+      }
+    ],
+    "1796": [
+      {
+        "engram": "231d7b36bcdc",
+        "token": 5892,
+        "phrase": "value vector"
+      }
+    ],
+    "1642": [
+      {
+        "engram": "6b476513e150",
+        "token": 1642,
+        "phrase": "60 tokens"
+      }
+    ],
+    "1794": [
+      {
+        "engram": "6b476513e150",
+        "token": 22274,
+        "phrase": "60 tokens"
+      }
+    ],
+    "1253": [
+      {
+        "engram": "6b476513e150",
+        "token": 99557,
+        "phrase": "capture rule"
+      }
+    ],
+    "84": [
+      {
+        "engram": "6b476513e150",
+        "token": 8276,
+        "phrase": "capture rule"
+      }
+    ],
+    "3363": [
+      {
+        "engram": "6b476513e150",
+        "token": 3363,
+        "phrase": "query engram"
+      }
+    ],
+    "500": [
+      {
+        "engram": "6b476513e150",
+        "token": 500,
+        "phrase": "query engram"
+      },
+      {
+        "engram": "6b476513e150",
+        "token": 500,
+        "phrase": "response engram"
+      }
+    ],
+    "1950": [
+      {
+        "engram": "6b476513e150",
+        "token": 1950,
+        "phrase": "query engram"
+      },
+      {
+        "engram": "6b476513e150",
+        "token": 1950,
+        "phrase": "response engram"
+      }
+    ],
+    "866": [
+      {
+        "engram": "6b476513e150",
+        "token": 4962,
+        "phrase": "response engram"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 13154,
+        "phrase": "engram_table"
+      }
+    ],
+    "3381": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 3381,
+        "phrase": "sub-agent"
+      }
+    ],
+    "1068": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 74796,
+        "phrase": "sub-agent"
+      }
+    ],
+    "3765": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 7861,
+        "phrase": "main context"
+      }
+    ],
+    "3885": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 3885,
+        "phrase": "main context"
+      }
+    ],
+    "363": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 4459,
+        "phrase": "context reload"
+      }
+    ],
+    "1893": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 46949,
+        "phrase": "context reload"
+      }
+    ],
+    "3186": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 15474,
+        "phrase": "plugin"
+      }
+    ],
+    "2285": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 14573,
+        "phrase": "session idle"
+      }
+    ],
+    "178": [
+      {
+        "engram": "1f47c4a6fc72",
+        "token": 57522,
+        "phrase": "session idle"
+      }
+    ],
+    "1180": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 99484,
+        "phrase": "collision"
+      }
+    ],
+    "3149": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 40013,
+        "phrase": "gate"
+      }
+    ],
+    "3571": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 7667,
+        "phrase": "top-1"
+      }
+    ],
+    "25": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 25,
+        "phrase": "top-1"
+      }
+    ],
+    "29": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 29,
+        "phrase": "top-1"
+      },
+      {
+        "engram": "e2f62eb7a781",
+        "token": 29,
+        "phrase": "layer 1"
+      }
+    ],
+    "1165": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 1165,
+        "phrase": "shuffled control"
+      }
+    ],
+    "946": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 103346,
+        "phrase": "shuffled control"
+      }
+    ],
+    "3266": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 3266,
+        "phrase": "shuffled control"
+      }
+    ],
+    "3578": [
+      {
+        "engram": "5f2ef5949256",
+        "token": 32250,
+        "phrase": "lookup"
+      }
+    ],
+    "744": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 744,
+        "phrase": "llama"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 744,
+        "phrase": "llama.cpp"
+      }
+    ],
+    "2587": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 2587,
+        "phrase": "llama"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 2587,
+        "phrase": "llama.cpp"
+      }
+    ],
+    "2936": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 11128,
+        "phrase": "basalt"
+      }
+    ],
+    "2933": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 2933,
+        "phrase": "basalt"
+      }
+    ],
+    "415": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 8607,
+        "phrase": "alpha"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 8607,
+        "phrase": "alpha 0"
+      }
+    ],
+    "1898": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 22378,
+        "phrase": "layer 1"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 22378,
+        "phrase": "layer 0"
+      }
+    ],
+    "220": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 220,
+        "phrase": "layer 1"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 220,
+        "phrase": "alpha 0"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 220,
+        "phrase": "layer 0"
+      }
+    ],
+    "259": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 259,
+        "phrase": "injection"
+      }
+    ],
+    "1936": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 10128,
+        "phrase": "injection"
+      }
+    ],
+    "3054": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 3054,
+        "phrase": "retrain"
+      }
+    ],
+    "2850": [
+      {
+        "engram": "e2f62eb7a781",
+        "token": 2850,
+        "phrase": "retrain"
+      }
+    ],
+    "580": [
+      {
+        "engram": "e44b0cc056b4",
+        "token": 33348,
+        "phrase": "engram hook"
+      }
+    ],
+    "2651": [
+      {
+        "engram": "e44b0cc056b4",
+        "token": 19035,
+        "phrase": "llama.cpp"
+      }
+    ],
+    "28": [
+      {
+        "engram": "e44b0cc056b4",
+        "token": 28,
+        "phrase": "alpha 0"
+      },
+      {
+        "engram": "e44b0cc056b4",
+        "token": 28,
+        "phrase": "layer 0"
+      }
+    ],
+    "2869": [
+      {
+        "engram": "e44b0cc056b4",
+        "token": 64309,
+        "phrase": "engram_alpha"
+      }
+    ],
+    "3238": [
+      {
+        "engram": "c5137b80a5e4",
+        "token": 40102,
+        "phrase": "secret codeword"
+      }
+    ],
+    "2963": [
+      {
+        "engram": "c5137b80a5e4",
+        "token": 2963,
+        "phrase": "secret codeword"
+      },
+      {
+        "engram": "c5137b80a5e4",
+        "token": 2963,
+        "phrase": "lab codeword"
+      }
+    ],
+    "1769": [
+      {
+        "engram": "c5137b80a5e4",
+        "token": 1769,
+        "phrase": "secret codeword"
+      },
+      {
+        "engram": "c5137b80a5e4",
+        "token": 1769,
+        "phrase": "lab codeword"
+      }
+    ],
+    "2535": [
+      {
+        "engram": "c5137b80a5e4",
+        "token": 14823,
+        "phrase": "lab codeword"
+      }
+    ]
+  },
+  "n_claimed": 69,
+  "collisions": 14
+}

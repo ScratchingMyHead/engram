@@ -1,0 +1,20 @@
+# Regenerable / local runtime artifacts — not source. Recreate with the
+# scripts in this repo (see STATUS.md for the pipeline).
+__pycache__/
+*.pyc
+
+# Model-derived dumps (multi-GB; dequantised heads, raw dumps, hidden states)
+data/*.npy
+data/*.raw
+data/adapter_data/hidden/
+data/adapter_data/dump.out
+data/adapter_data/dump.log
+data/adapter_checkpoint.pt
+data/base_continuations.json
+
+# Binary engram tables (rebuilt by train_adapter.py / build_table.py).
+# Do not commit trained tables — rebuild from the manifest + hidden states.
+*.bin
+
+# Runtime state
+state/
