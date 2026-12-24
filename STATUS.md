@@ -42,17 +42,31 @@ Engram text ≤ 60 tokens (chars/4 estimate in `store.py`).
   `--no-cache-prompt`).
 - Everything is synthetic toy facts. No real memory ingestion yet.
 
+## Built since (offline, engine-independent)
+
+- Hot-path spool writer (`spool.py`): append-only, lossless, flocked,
+  global `seq` watermark. No LLM calls in the hot path.
+- Daily batch (`run_batch.sh`): self-contained, detached, fail-closed.
+  Plan → validate → `prep_data` (engine up) → kill → dump → train →
+  sanity-check → atomic swap → restart → watermark only on success.
+  `ENGRAM_BATCH_FORCE=1` retrains the current fact set; otherwise it
+  only acts on new trainable store engrams — which `prep_data.py`
+  cannot ingest yet, so it currently exits 0 (engine untouched).
+  Dry-run verified; full cycle untested (needs engine management).
+- Metric-driven controller (`batch_plan.py`): overlaps, `pos_p5`,
+  `pos_acc`, gate leaks and shuffled-active rate → epochs/LR/KL/gate
+  weights + synthetic:real mix; tau always recalibrated.
+- `test_offline.py` (18 checks, stdlib only) and README rewritten.
+
 ## Not yet built
 
-- Hot-path spool writer (append full exchanges losslessly, no
-  summarisation in the hot path).
-- Daily batch: summarise spool since watermark → validate/append
-  engrams → retrain adapter → atomically swap table → restart Glimmer
-  → advance watermark only on success.
-- Metric-driven training-run sizing (coverage, collision rate, gate
-  separation, KL, shuffled-active rate → mix/steps/LR/KL, tau
-  recalibration).
-- README.md is stale (pre-ENG4/context-modulation); update it.
+- `prep_data.py` ingestion of real `engrams.jsonl` entries (today it
+  trains only the built-in 13-fact set) — this is what makes the
+  batch retrain on real memories instead of no-oping.
+- Summarisation wiring: main-context summariser turning spool records
+  into `store.py add` calls (never a sub-agent, never in the hot path).
+- First live `run_batch.sh` cycle (needs a detached run while the
+  engine is managed by the script, not by an agent session).
 
 ## Pipeline (rough)
 

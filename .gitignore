@@ -16,5 +16,8 @@ data/base_continuations.json
 # Do not commit trained tables — rebuild from the manifest + hidden states.
 *.bin
 
-# Runtime state
+# Runtime state (batch logs, watermark, locks, backups)
 state/
+
+# Hot-path spool: user conversation data, never committed
+spool/
